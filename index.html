@@ -155,12 +155,14 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'
 const money = (n) => (n < 0 ? '−' : '') + '$' + Math.abs(Math.round(n || 0)).toLocaleString('en-US');
 const signed = (n) => (n > 0 ? '+' : '') + money(n);
 const num = (v) => { const n = Number(v); return isFinite(n) ? n : 0; };
-let tt; function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 2600); }
+let tt; function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), Math.max(2600, String(m).length * 90)); }
 
 async function api(body){
   if (!S.url || !S.user || !S.pin) throw new Error('請先到「設定」填入連線資料');
-  const res = await fetch(S.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({}, body, { user: S.user, pin: S.pin })) });
-  let d; try { d = await res.json(); } catch(e){ throw new Error('連線失敗，請確認 API 網址與部署授權'); }
+  let res;
+  try { res = await fetch(S.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({}, body, { user: S.user, pin: S.pin })) }); }
+  catch(e){ throw new Error(navigator.onLine === false ? '現在沒有網路' : '連不上 Apps Script。\n請確認部署的「誰可以存取」是「所有人」，\n並用部署的帳號在瀏覽器打開 API 網址完成授權。'); }
+  let d; try { d = await res.json(); } catch(e){ throw new Error('Apps Script 回傳的不是資料。\n請確認貼上的是完整的 Code.gs，並重新部署新版本。'); }
   if (d.error) throw new Error(d.error);
   return d;
 }
