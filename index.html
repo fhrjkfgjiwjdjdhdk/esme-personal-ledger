@@ -128,6 +128,19 @@ input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.75) sepia(.3)
 .jrow .bar{grid-column:1/-1;height:6px}
 .alloc .r{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--line2);font-variant-numeric:tabular-nums;font-size:14px}
 .alloc .r:first-child{border-top:0}.alloc .r small{color:var(--sub);font-size:12px}
+.acard{background:linear-gradient(180deg,#221F19,#1A1815);border:1px solid #5A4A2C;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.acard h3{font-family:'Noto Serif TC',serif;font-size:17px;letter-spacing:.06em;color:var(--gold2)}
+.acard .flowline{font-size:13px;color:var(--sub);line-height:1.7;font-variant-numeric:tabular-nums}
+.acard .flowline b{color:var(--ink)}
+.strip{display:flex;height:10px;border-radius:999px;overflow:hidden;gap:2px}
+.strip i{display:block;height:100%}
+.arow{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:4px 10px;align-items:center;width:100%;text-align:left;padding:10px 8px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.arow .ck{width:24px;height:24px;border-radius:50%;border:1.5px solid #6A5A3C;display:flex;align-items:center;justify-content:center;font-size:14px;color:#121212}
+.arow.on{border-color:var(--gold);background:#2A2418}.arow.on .ck{background:var(--gold);border-color:var(--gold)}
+.arow.rec{opacity:.55}.arow.rec .ck{background:var(--in);border-color:var(--in)}
+.arow .nm{display:flex;flex-direction:column;min-width:0}.arow .nm b{font-size:15px}.arow .nm small{font-size:11.5px;color:var(--sub)}
+.arow .amt{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.arow .amt small{display:block;font-size:11px;font-weight:400;color:var(--sub);text-align:right}
 .okbox{background:#1B2D23;color:var(--in);border-radius:12px;padding:10px 12px;font-size:14px}
 #toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#2A2620;border:1px solid var(--gold);color:var(--ink);padding:12px 16px;border-radius:12px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:calc(100% - 32px);text-align:center;z-index:20;white-space:pre-line}
 #toast.show{opacity:1}
@@ -185,13 +198,15 @@ const ACC = () => S.B.accounts;
 const acc = (n) => ACC().find((a) => a.name === n);
 const isCard = (n) => (acc(n) || {}).type === '信用卡';
 const short = (a) => a.name.indexOf(a.group + '・') === 0 ? a.name.slice(a.group.length + 1) : a.name;
-// 依「額度」表把一筆收入分成各額度（跟後端 planAlloc_ 同一套算法）
+// 把一筆收入分成各額度：先扣固定金額，剩下的照比例分（跟後端 planAlloc_ 同一套算法）
 function planAlloc(defs, income){
-  const out = defs.map((d) => ({ name: d.name, acc: d.acc, amount: d.fixed !== null ? d.fixed : Math.floor(d.ratio * income) }));
-  defs.forEach((d, i) => { if (d.fixed !== null && d.parent) { const p = out.find((o) => o.name === d.parent); if (p) p.amount -= out[i].amount; } });
-  const rem = income - out.reduce((a, o) => a + o.amount, 0);
-  const first = out.find((o, i) => defs[i].fixed === null); if (first) first.amount += rem;
-  return out;
+  const fixed = defs.reduce((a, d) => a + (d.fixed !== null ? d.fixed : 0), 0);
+  const rest = Math.max(0, income - fixed);
+  const out = defs.map((d) => ({ name: d.name, acc: d.acc, note: d.note || '', fixed: d.fixed !== null, ratio: d.ratio, amount: d.fixed !== null ? d.fixed : Math.floor(d.ratio * rest) }));
+  const sum = defs.reduce((a, d) => a + (d.fixed === null ? d.ratio : 0), 0);
+  const first = out.find((o) => !o.fixed);
+  if (first && rest > 0 && Math.abs(sum - 1) < 0.001) first.amount += income - out.reduce((a, o) => a + o.amount, 0);
+  return { rows: out, fixed, rest, ratioOk: Math.abs(sum - 1) < 0.001, sum };
 }
 const jarOfCat = (c) => (S.B.catJar || {})[c] || '';
 const jarPocket = (c) => { const j = (S.B.jarDefs || []).find((x) => x.name === jarOfCat(c)); return j && acc(j.acc) ? j.acc : ''; };
@@ -221,16 +236,34 @@ function quotaBox(){
   const amt = num(f.amount), left = j.quota - used, after = left - amt;
   const pct = j.quota > 0 ? Math.min(100, (used + amt) / j.quota * 100) : 100;
   const warn = j.quota <= 0 || after < 0 || (used + amt) / j.quota >= B.ratio;
-  const est = B.jars.src === 'plan' ? '（還沒記發薪分配，用預計月收入估算）' : '';
-  return `<div class="quota ${after < 0 ? 'over' : ''}"><div class="kv"><span>${esc(jn)}額度・本月剩</span><b class="${left < 0 ? 'out-c' : ''}">${money(left)}</b></div>
+  const est = j.est ? '（這個月還沒分配到這一項，先用預計月收入估算）' : '';
+  const def = (B.jarDefs || []).find((x) => x.name === jn) || {};
+  return `<div class="quota ${after < 0 ? 'over' : ''}"><div class="kv"><span>${esc(jn)}・本月剩</span><b class="${left < 0 ? 'out-c' : ''}">${money(left)}</b></div>
     <div class="bar ${warn ? 'warn' : ''}"><i style="width:${pct}%"></i></div>
-    <small>額度 ${money(j.quota)}・已用 ${money(used)}${amt ? '・記下後剩 <b class="' + (after < 0 ? 'out-c' : '') + '">' + money(after) + '</b>' : ''}${est}</small>
-    ${j.quota <= 0 ? `<span class="out-c" style="font-size:12.5px">${esc(jn)}還沒有額度${jn === '固定支出' ? '，請到試算表「額度」填每月固定金額' : ''}。</span>` : after < 0 ? `<span class="out-c" style="font-size:12.5px">這筆會超過${esc(jn)}額度 ${money(-after)}。</span>` : ''}</div>`;
+    ${def.note ? `<small>${esc(def.note)}</small>` : ''}<small>額度 ${money(j.quota)}・已用 ${money(used)}${amt ? '・記下後剩 <b class="' + (after < 0 ? 'out-c' : '') + '">' + money(after) + '</b>' : ''}${est}</small>
+    ${j.quota <= 0 ? `<span class="out-c" style="font-size:12.5px">${esc(jn)}還沒有額度${def.fixed !== null && def.fixed !== undefined ? '，請到試算表「額度」填每月固定金額' : ''}。</span>` : after < 0 ? `<span class="out-c" style="font-size:12.5px">這筆會超過${esc(jn)}的額度 ${money(-after)}。</span>` : ''}</div>`;
 }
+// 薪水分配卡：先扣固定支出，剩下照比例；Esme 在銀行 App 每轉好一筆就打勾
+const SEG = ['#CCA35C', '#A8854A', '#7DCAA0', '#5E9C7C', '#E48D72', '#B86F5A', '#8C8478', '#6B655C'];
 function allocBox(){
-  const f = S.F; if (!(num(f.amount) > 0)) return '';
-  const plan = planAlloc(S.B.jarDefs, Math.round(num(f.amount))), sum = plan.reduce((a, p) => a + Math.max(0, p.amount), 0);
-  return `<div class="quota alloc">${plan.filter((p) => p.amount !== 0).map((p) => `<div class="r"><span>${esc(p.name)}<br><small>→ ${esc(p.acc)}</small></span><b class="${p.amount < 0 ? 'out-c' : ''}">${money(p.amount)}</b></div>`).join('')}<div class="r"><span>合計</span><b>${money(sum)}</b></div></div>`;
+  const f = S.F, income = Math.round(num(f.amount)); if (!(income > 0)) return '';
+  const P = planAlloc(S.B.jarDefs, income), rows = P.rows.filter((r) => r.amount !== 0).sort((a, b) => b.fixed - a.fixed);
+  const done = f.done || {}, rec = f.recorded || {};
+  const left = rows.filter((r) => !rec[r.name]), ticked = left.filter((r) => done[r.name]).length;
+  const over = P.fixed > income;
+  const total = rows.reduce((a, r) => a + Math.max(0, r.amount), 0);
+  const strip = `<div class="strip">${rows.map((r, i) => `<i style="flex:${Math.max(0, r.amount)};background:${SEG[i % SEG.length]}"></i>`).join('')}</div>`;
+  return `<div class="acard">
+    <h3>這筆 ${money(income)} 這樣分</h3>
+    <div class="flowline">${P.fixed ? `先扣固定支出 <b>${money(P.fixed)}</b>，剩 <b>${money(P.rest)}</b> 照比例分。` : `全部照比例分。`}<br>在銀行 App 每轉好一筆，就點一下打勾。</div>
+    ${over ? `<div class="hint">固定支出比這筆收入還多，請檢查試算表「額度」。</div>` : ''}
+    ${!P.ratioOk ? `<div class="hint">「額度」表的比例加起來是 ${Math.round(P.sum * 100)}%，不是 100%，請檢查。</div>` : ''}
+    ${strip}
+    ${rows.map((r, i) => { const st = rec[r.name] ? 'rec' : done[r.name] ? 'on' : '';
+      return `<button type="button" class="arow ${st}" data-a="allocTick" data-v="${esc(r.name)}" ${rec[r.name] ? 'disabled' : ''}><span class="ck">${st ? '✓' : ''}</span><span class="nm"><b><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${SEG[i % SEG.length]};margin-right:6px;vertical-align:1px"></i>${esc(r.name)}</b><small>${rec[r.name] ? '已記下' : esc(r.note || '→ ' + r.acc)}</small></span><span class="amt">${money(r.amount)}<small>${r.fixed ? '固定' : Math.round(r.ratio * 100) + '%'}・→ ${esc(acc(r.acc) && short(acc(r.acc)) === r.name ? acc(r.acc).group : r.acc)}</small></span></button>`; }).join('')}
+    <div class="kv" style="font-size:13px;color:var(--sub)"><span>已轉好 ${ticked + Object.keys(rec).length}／${rows.length} 筆</span><span>合計 ${money(total)}</span></div>
+    ${left.length ? `<button type="button" class="ghost" style="min-height:38px;font-size:13px" data-a="allocAll">${ticked === left.length ? '全部取消' : '全部打勾'}</button>` : ''}
+  </div>`;
 }
 function renderAdd(){
   const f = S.F, B = S.B, ed = S.editing, lock = !!(ed && ed.chk);
@@ -254,21 +287,20 @@ function renderAdd(){
   } else {
     const cards = ACC().filter((a) => a.type === '信用卡' && a.payFrom && acc(a.payFrom));
     const pockets = groups(ACC()).filter((g) => g.items.length > 1 && g.items.some((a) => a.type === '口袋'));
-    const allocQ = (S.B.jarDefs || []).length ? chip(f.quick === 'alloc', 'quick', 'alloc', '發薪分配') : '';
+    const allocQ = (S.B.jarDefs || []).length ? chip(f.quick === 'alloc', 'quick', 'alloc', '薪水分配') : '';
     const quick = allocQ + cards.map((c) => chip(f.quick === 'card:' + c.name, 'quick', 'card:' + c.name, '繳' + esc(c.name) + (/[A-Za-z0-9]$/.test(c.name) ? ' ' : '') + '卡費'))
       .concat(pockets.map((g) => chip(f.quick === 'grp:' + g.name, 'quick', 'grp:' + g.name, esc(g.name) + '口袋之間'))).join('');
     const fb = (k, l) => { const v = f[k]; return `<button type="button" class="fb ${k === 'to' ? 'r' : ''} ${S.pick === k ? 'on' : ''}" data-a="pick" data-v="${k}" ${lock ? 'disabled' : ''}><small>${l}</small><b class="${v ? '' : 'no'}">${v ? esc(v) : '選帳戶'}</b></button>`; };
     const list = f.scope ? ACC().filter((a) => a.group === f.scope) : ACC();
     if (f.quick === 'alloc') {
-      const plan = planAlloc(S.B.jarDefs, Math.round(num(f.amount)));
-      body = `<div><p class="lab">常用</p><div class="quick">${quick}</div></div>
-        <p class="lab" style="margin:0">依試算表「額度」的比例，一次記下從這個帳戶轉到各口袋的轉帳。在銀行 App 實際搬完錢時一起記。</p>
-        <div><p class="lab">從哪個帳戶分出去</p>${accChips(f.from, 'pickFrom', ACC().filter((a) => a.type !== '信用卡'))}</div>
-        ${field('這次要分配多少', inp('f.amount', 'number', f.amount, 'big', '0'))}
+      body = `${f.fromIncome ? `<div class="okbox">已記下${esc(f.fromIncome)}。接著把這筆錢分到各帳戶。</div>` : `<div><p class="lab">常用</p><div class="quick">${quick}</div></div>`}
+        ${field('這次收到多少', inp('f.amount', 'number', f.amount, 'big', '0'))}
+        <div class="kv" style="align-items:center"><span class="lab" style="margin:0">錢現在在</span><button type="button" class="chk ${S.pick === 'allocFrom' ? 'on' : ''}" data-a="pick" data-v="allocFrom">${f.from ? esc(f.from) : '選帳戶'} ›</button></div>
+        ${S.pick === 'allocFrom' ? `<div class="picker">${accChips(f.from, 'pickFrom', ACC().filter((a) => a.type !== '信用卡'))}</div>` : ''}
         <div id="abox">${allocBox()}</div>
         ${field('日期', inp('f.date', 'date', f.date))}`;
       const rec0 = '';
-      return `<div class="sec"><div class="card">${seg}${body}<button type="button" class="save" data-a="save" ${S.busy ? 'disabled' : ''}>${S.busy ? '記錄中…' : '記下這次分配'}</button></div>${rec0}</div>`;
+      return `<div class="sec"><div class="card">${seg}${body}<button type="button" class="save" data-a="save" ${S.busy ? 'disabled' : ''}>${S.busy ? '記錄中…' : '記下打勾的 ' + Object.keys(f.done || {}).filter((k) => f.done[k]).length + ' 筆'}</button>${f.fromIncome ? '<button type="button" class="ghost" data-a="allocSkip">這筆先不分配</button>' : ''}</div>${rec0}</div>`;
     }
     body = `<p class="lab" style="margin:0">自己的帳戶之間搬錢，不算花費也不算收入。繳信用卡費也記在這裡：刷卡當天已經記過支出了。</p>
       ${quick && !lock ? `<div><p class="lab">常用</p><div class="quick">${quick}</div></div>` : ''}
@@ -281,7 +313,7 @@ function renderAdd(){
 }
 function validate(){
   const f = S.F;
-  if (f.dir === '轉帳' && f.quick === 'alloc') { if (!f.from) return '請選從哪個帳戶分出去'; if (!(num(f.amount) > 0)) return '請填這次要分配多少'; if (planAlloc(S.B.jarDefs, Math.round(num(f.amount))).some((p) => p.amount < 0)) return '固定金額比要扣的那一項還多，請檢查試算表「額度」'; return ''; }
+  if (f.dir === '轉帳' && f.quick === 'alloc') { if (!f.from) return '請選錢現在在哪個帳戶'; if (!(num(f.amount) > 0)) return '請填這次收到多少'; if (!Object.keys(f.done || {}).some((k) => f.done[k])) return '轉好一筆就打勾，再按記下'; return ''; }
   if (f.dir !== '轉帳' && !f.category) return '請先選分類';
   if (f.dir !== '轉帳' && !f.acc) return '請選帳戶';
   if (f.dir === '轉帳' && (!f.from || !f.to)) return '請選從哪個帳戶、到哪個帳戶';
@@ -291,7 +323,7 @@ function validate(){
 }
 function payload(){
   const f = S.F;
-  if (f.dir === '轉帳' && f.quick === 'alloc') return { action: 'alloc', from: f.from, amount: f.amount, date: f.date };
+  if (f.dir === '轉帳' && f.quick === 'alloc') return { action: 'alloc', from: f.from, amount: f.amount, date: f.date, only: Object.keys(f.done || {}).filter((k) => f.done[k]) };
   const tx = { action: 'rec', dir: f.dir, date: f.date, note: f.note, amount: f.amount };
   if (f.dir === '支出') Object.assign(tx, { category: f.category, from: f.acc });
   if (f.dir === '收入') Object.assign(tx, { category: f.category, to: f.acc });
@@ -315,9 +347,20 @@ async function save(){
     const r = await send(tx);
     if (!r) { S.busy = false; render(); return; }
     const back = tx.date < today() ? '（日期 ' + md(tx.date) + '，明細在那天底下）' : '';
-    toast(tx.action === 'alloc' ? '已記下 ' + (r.result ? r.result.count : '') + ' 筆分配' : (wasEdit ? '已修改' : '已記下') + back);
+    if (tx.action !== 'alloc') toast((wasEdit ? '已修改' : '已記下') + back);
     await boot(true);
     if (wasEdit) { if (S.mark && r.result) S.mark.id = r.result.id; S.editing = null; S.tab = 'list'; S.items = null; S.openEntry = ''; initForm(); }
+    else if (tx.action === 'alloc') {
+      const f = S.F; f.recorded = Object.assign({}, f.recorded || {}); tx.only.forEach((k) => { f.recorded[k] = true; }); f.done = {};
+      const rows = planAlloc(S.B.jarDefs, Math.round(num(f.amount))).rows.filter((x) => x.amount > 0);
+      if (rows.every((x) => f.recorded[x.name])) { initForm('支出'); toast('分配完成，這個月每一項都有額度了'); }
+      else toast('已記下 ' + tx.only.length + ' 筆，還有 ' + rows.filter((x) => !f.recorded[x.name]).length + ' 筆沒轉');
+    }
+    else if (dir === '收入' && (S.B.jarDefs || []).length) {
+      const amt = num(tx.amount), to = tx.to, cat = tx.category;
+      initForm('轉帳'); Object.assign(S.F, { quick: 'alloc', amount: amt, from: to, fromIncome: cat + ' ' + money(amt), done: {}, recorded: {} });
+      window.scrollTo(0, 0);
+    }
     else initForm(dir);
     S.summary = null;
   } catch(e){ toast(e.message); }
@@ -461,11 +504,11 @@ function renderReport(){
       ${used >= 1 ? `<div class="hint">已經超過預算 ${money(s.spend - s.budget)}。</div>` : warn ? `<div class="hint">已經用到預算的 ${Math.round(used * 100)}%，這個月還剩 ${money(s.budget - s.spend)}。</div>` : ''}</div>`; }
   const J = s.jars; let jars = '';
   if (J && J.list.length) {
-    jars = `<div class="card" style="gap:0"><div class="kv" style="margin-bottom:4px"><span class="lab" style="margin:0">各額度</span><span class="lab" style="margin:0">${J.src === 'alloc' ? '本月分配 ' + money(J.allocTotal) : '預計月收入 ' + money(J.planIncome) + ' 估算'}</span></div>
+    jars = `<div class="card" style="gap:0"><div class="kv" style="margin-bottom:4px"><span class="lab" style="margin:0">各額度</span><span class="lab" style="margin:0">${J.src === 'alloc' ? '本月已分配 ' + money(J.allocTotal) : '還沒分配，用預計月收入 ' + money(J.planIncome) + ' 估算'}</span></div>
       ${J.list.map((j) => { const left = j.quota - j.used, r = j.quota > 0 ? j.used / j.quota : (j.used ? 2 : 0);
         return j.spend
-          ? `<div class="jrow"><span class="n">${esc(j.name)}<small>已用 ${money(j.used)}／額度 ${money(j.quota)}</small></span><span class="v"><b class="${left < 0 ? 'out-c' : ''}">${left < 0 ? '超過 ' + money(-left) : '剩 ' + money(left)}</b><small>${j.quota > 0 ? Math.round(r * 100) + '%' : '還沒設定額度'}</small></span><div class="bar ${r >= s.ratio ? 'warn' : ''}"><i style="width:${Math.min(100, r * 100)}%"></i></div></div>`
-          : `<div class="jrow"><span class="n">${esc(j.name)}<small>只存不花</small></span><span class="v"><b class="in-c">存入 ${money(j.quota)}</b></span></div>`; }).join('')}
+          ? `<div class="jrow"><span class="n">${esc(j.name)}${j.note ? `<small>${esc(j.note)}</small>` : ''}<small>已用 ${money(j.used)}／額度 ${money(j.quota)}${j.est && J.src === 'alloc' ? '（估）' : ''}</small></span><span class="v"><b class="${left < 0 ? 'out-c' : ''}">${left < 0 ? '超過 ' + money(-left) : '剩 ' + money(left)}</b><small>${j.quota > 0 ? Math.round(r * 100) + '%' : '還沒設定額度'}</small></span><div class="bar ${r >= s.ratio ? 'warn' : ''}"><i style="width:${Math.min(100, r * 100)}%"></i></div></div>`
+          : `<div class="jrow"><span class="n">${esc(j.name)}<small>${esc(j.note || '只存不花')}</small></span><span class="v"><b class="in-c">存入 ${money(j.quota)}</b></span></div>`; }).join('')}
       ${J.none ? `<div class="kv" style="padding-top:8px;font-size:13px;color:var(--sub)"><span>不算額度的花費（漏記）</span><span>${money(J.none)}</span></div>` : ''}</div>`;
   }
   const max = s.byCat.length ? s.byCat[0].amount : 1;
@@ -519,11 +562,15 @@ const H = {
   dir(v){ if (S.F.dir === v) return; const keep = { amount: S.F.amount, date: S.F.date, note: S.F.note }; initForm(v); Object.assign(S.F, keep); render(); },
   cat(v){ const f = S.F; f.category = v; if (f.dir === '支出' && S.B.outByJar && !f.accTouched) { const p = jarPocket(v); if (p) f.acc = p; } render(); },
   acc(v){ S.F.acc = v; S.F.accTouched = true; render(); },
-  pickFrom(v){ S.F.from = v; render(); },
+  pickFrom(v){ S.F.from = v; S.pick = ''; render(); },
+  allocTick(v){ const f = S.F; f.done = f.done || {}; f.done[v] = !f.done[v]; render(); },
+  allocAll(){ const f = S.F, rec = f.recorded || {}; const rows = planAlloc(S.B.jarDefs, Math.round(num(f.amount))).rows.filter((x) => x.amount > 0 && !rec[x.name]);
+    const all = rows.every((x) => (f.done || {})[x.name]); f.done = {}; if (!all) rows.forEach((x) => { f.done[x.name] = true; }); render(); },
+  allocSkip(){ initForm('支出'); render(); },
   quick(v){ const f = S.F;
     if (f.quick === v) { if (v === 'alloc') { f.from = ''; f.amount = ''; } f.quick = ''; f.scope = ''; S.pick = ''; render(); return; }
     f.quick = v;
-    if (v === 'alloc') { f.scope = ''; f.to = ''; f.from = S.B.defIn; f.amount = f.amount || S.B.jars.planIncome || ''; S.pick = ''; render(); return; }
+    if (v === 'alloc') { f.scope = ''; f.to = ''; f.from = S.B.defIn; f.amount = f.amount || S.B.jars.planIncome || ''; f.done = {}; f.recorded = {}; S.pick = ''; render(); return; }
     if (v.indexOf('card:') === 0) { const c = acc(v.slice(5)); f.scope = ''; f.from = c.payFrom || ''; f.to = c.name; if (!num(f.amount)) f.amount = Math.max(0, -c.balance) || ''; S.pick = f.from ? '' : 'from'; }
     else { f.scope = v.slice(4); f.from = ''; f.to = ''; S.pick = 'from'; }
     render(); },
@@ -584,7 +631,7 @@ function partial(id){
   if (id === 'chk.actual') { const c = document.getElementById('cbox'); if (c && S.chk) c.innerHTML = chkDyn(acc(S.chk.acc)); return; }
   if (id !== 'f.amount') return;
   const q = document.getElementById('qbox'); if (q) q.innerHTML = quotaBox();
-  const a = document.getElementById('abox'); if (a) a.innerHTML = allocBox();
+  const a = document.getElementById('abox'); if (a) { S.F.done = {}; a.innerHTML = allocBox(); const b = document.querySelector('[data-a="save"]'); if (b) b.textContent = '記下打勾的 0 筆'; }
 }
 document.addEventListener('input', (e) => { const el = e.target; if (!el.dataset || !el.dataset.in) return; setPath(el.dataset.in, el.value); if (el.type === 'date') return; if (LIVE(el.dataset.in)) render(); else partial(el.dataset.in); });
 // 日期欄位不重畫整頁：iPhone 的日期選擇器開著時重畫，會讓選擇器失效
